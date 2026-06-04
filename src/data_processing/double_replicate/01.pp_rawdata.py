@@ -388,10 +388,15 @@ def process_experiment_directory(rawdata_dir, result_dir, xlsx_files, position_t
     
     # 处理找到的每个文件
     for plate_file in xlsx_files:
-        # 尝试从文件名提取 plate_num
+        # 尝试从文件名提取 plate_num (支持以数字开头或包含数字的名称)
         try:
-            plate_prefix = plate_file.name.split('-')[0]
-            plate_num = int(plate_prefix)
+            import re
+            digit_match = re.search(r'\d+', plate_file.name)
+            if digit_match:
+                plate_num = int(digit_match.group(0))
+            else:
+                plate_prefix = plate_file.name.split('-')[0]
+                plate_num = int(plate_prefix)
         except ValueError:
             print(f"警告: 无法从文件名 {plate_file.name} 提取 plate 编号，跳过处理")
             continue

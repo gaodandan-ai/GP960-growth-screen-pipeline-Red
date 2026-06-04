@@ -3,9 +3,10 @@
 SCRIPT_PATH=$(readlink -f "$0")
 PIPELINE_DIR=$(dirname "$SCRIPT_PATH")
 BASE_DIR=$(dirname $(dirname $(dirname "$PIPELINE_DIR")))
-PROC_DIR="${BASE_DIR}/src/data_processing/carbon_resources"
-RESULT_DIR="${BASE_DIR}/data/results/carbon_resources/acetic_TF_o"
-RAW_DIR="${BASE_DIR}/data/raw/carbon_resources/double_Acetic_acid"
+PROC_DIR="${BASE_DIR}/src/data_processing/double_replicate"
+RESULT_DIR="${BASE_DIR}/data/results/double_replicate/Glu_NH4_OE_24H"
+RAW_DIR="${BASE_DIR}/data/raw/double_replicate/Glu-NH4_OE"
+MAPPING_FILE="${RAW_DIR}/TFoverpress_plate_gene_mapping.xlsx"
 
 # 设置最大时间限制（小时）
 MAX_TIME=24
@@ -13,15 +14,16 @@ MAX_TIME=24
 # step1: pp_rawdata.py
 python ${PROC_DIR}/01.pp_rawdata.py \
     --rawdata_dir ${RAW_DIR} \
-    --plate_file ${RAW_DIR}/TFoverpress_plate_gene_mapping.xlsx \
+    --plate_file ${MAPPING_FILE} \
     --result_dir ${RESULT_DIR}/01.ppraw_data \
-    --c1_label stress
+    --c1_label stress \
+    --c2_label nonstress
 
 ## step2: data_cleaning.py
 python ${PROC_DIR}/02.data_cleaning.py \
     --input_dir ${RESULT_DIR}/01.ppraw_data \
     --output_dir ${RESULT_DIR}/02.cleaned_data \
-    --mapping_file ${RAW_DIR}/TFoverpress_plate_gene_mapping.xlsx \
+    --mapping_file ${MAPPING_FILE} \
     --threshold 0
 
 ## step3: calculate_fitness.py
@@ -31,8 +33,9 @@ python ${PROC_DIR}/03.calculate_fitness.py \
     --time_max ${MAX_TIME}
 
 ## step4: plot_gene_od.py
-## 可以用 --threshold_od / --threshold_auc / --threshold_mu / --threshold_comprehensive
-## 指定各指标的绝对适应性阈值，大于等于阈值的基因才会被绘图
+## 可以用 --threshold_od/auc/mu 等指定各指标阈值，大于等于阈值的基因才会被绘图
+## RF（相对适应性）用 --threshold_rf_od/rf_auc/rf_mu/comprehensive_rf
+## AF（绝对适应性）用 --threshold_od/auc/mu/comprehensive_af
 ## comprehensive评分计算权重为: 最终OD 40%, AUC 40%, 生长速率(mu) 20%
 ## 若不指定阈值，则使用 --top_n 画排名前 N 的基因
 python ${PROC_DIR}/04.plot_gene_od.py \
@@ -40,11 +43,15 @@ python ${PROC_DIR}/04.plot_gene_od.py \
     --output_dir ${RESULT_DIR}/04.gene_growth_curves \
     --analysis_dir ${RESULT_DIR}/03.stress_tolerance_analysis \
     --time_max ${MAX_TIME} \
+    --threshold_rf_od 1.05 \
+    --threshold_rf_auc 1.05 \
+    --threshold_rf_mu 1.05 \
+    --threshold_comprehensive_rf 1.05 \
     --threshold_od 1.05 \
     --threshold_auc 1.05 \
     --threshold_mu 1.05 \
-    --threshold_comprehensive 1.05 \
-    --mapping_file ${RAW_DIR}/TFoverpress_plate_gene_mapping.xlsx
+    --threshold_comprehensive_af 1.05 \
+    --mapping_file ${MAPPING_FILE}
 
 ## step5: calculate_full_features.py
 python ${PROC_DIR}/05.calculate_full_features.py \
@@ -76,7 +83,7 @@ python ${PROC_DIR}/09.plot_top_strains_curves.py \
     --output_dir ${RESULT_DIR}/09.plot_top_curves_by_feature \
     --top_n 10 \
     --time_max ${MAX_TIME} \
-    --mapping_file ${RAW_DIR}/TFoverpress_plate_gene_mapping.xlsx
+    --mapping_file ${MAPPING_FILE}
 
 ## step10: plot_dotplot.py
 python ${PROC_DIR}/10.plot_dotplot.py \

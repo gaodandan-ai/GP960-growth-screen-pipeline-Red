@@ -3,27 +3,26 @@
 SCRIPT_PATH=$(readlink -f "$0")
 PIPELINE_DIR=$(dirname "$SCRIPT_PATH")
 BASE_DIR=$(dirname $(dirname $(dirname "$PIPELINE_DIR")))
-PROC_DIR="${BASE_DIR}/src/data_processing/double_replicate"
-RESULT_DIR="${BASE_DIR}/data/results/double_replicate/guoyang"
-RAW_DIR="${BASE_DIR}/data/raw/double_replicate/guoyang"
-MAPPING_FILE="${BASE_DIR}/data/raw/double_replicate/guoyang/TFoverpress_plate_gene_mapping.xlsx"
+PROC_DIR="${BASE_DIR}/src/data_processing/triple_replicate"
+RESULT_DIR="${BASE_DIR}/data/results/triple_replicate/thermal_OE"
+RAW_DIR="${BASE_DIR}/data/raw/triple_replicate"
 
 # 设置最大时间限制（小时）
 MAX_TIME=24
 
 # step1: pp_rawdata.py
 python ${PROC_DIR}/01.pp_rawdata.py \
-    --rawdata_dir ${RAW_DIR} \
-    --plate_file ${MAPPING_FILE} \
+    --rawdata_dir ${RAW_DIR}/thermal_OE \
+    --plate_file ${RAW_DIR}/thermal_OE/TFoverpress_plate_gene_mapping.xlsx \
     --result_dir ${RESULT_DIR}/01.ppraw_data \
-    --c1_label stress \
-    --c2_label nonstress
+    --c1_label nonstress \
+    --c2_label stress
 
 ## step2: data_cleaning.py
 python ${PROC_DIR}/02.data_cleaning.py \
     --input_dir ${RESULT_DIR}/01.ppraw_data \
     --output_dir ${RESULT_DIR}/02.cleaned_data \
-    --mapping_file ${MAPPING_FILE} \
+    --mapping_file ${RAW_DIR}/thermal_OE/TFoverpress_plate_gene_mapping.xlsx \
     --threshold 0
 
 ## step3: calculate_fitness.py
@@ -51,7 +50,7 @@ python ${PROC_DIR}/04.plot_gene_od.py \
     --threshold_auc 1.05 \
     --threshold_mu 1.05 \
     --threshold_comprehensive_af 1.05 \
-    --mapping_file ${MAPPING_FILE}
+    --mapping_file ${RAW_DIR}/thermal_OE/TFoverpress_plate_gene_mapping.xlsx
 
 ## step5: calculate_full_features.py
 python ${PROC_DIR}/05.calculate_full_features.py \
@@ -83,7 +82,7 @@ python ${PROC_DIR}/09.plot_top_strains_curves.py \
     --output_dir ${RESULT_DIR}/09.plot_top_curves_by_feature \
     --top_n 10 \
     --time_max ${MAX_TIME} \
-    --mapping_file ${MAPPING_FILE}
+    --mapping_file ${RAW_DIR}/thermal_OE/TFoverpress_plate_gene_mapping.xlsx
 
 ## step10: plot_dotplot.py
 python ${PROC_DIR}/10.plot_dotplot.py \

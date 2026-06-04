@@ -91,9 +91,12 @@ def screen_top_strains(rf_matrix_file, output_dir, top_n=5):
     key_feats = ['max_OD', 'max_mu', 'AUC', 'decline_fraction', 'lag_phase']
     for feat in key_feats:
         if feat in df.columns:
-            top1 = df[feat].idxmax()
-            val = df[feat].max()
-            print(f"  {feat}: {top1} (AF={val:.2f})")
+            if df[feat].notna().any():
+                top1 = df[feat].idxmax()
+                val = df[feat].max()
+                print(f"  {feat}: {top1} (AF={val:.2f})")
+            else:
+                print(f"  {feat}: No valid data")
 
 if __name__ == "__main__":
     import argparse
