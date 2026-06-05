@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-双重复胁迫耐受性分析 (只计算绝对适应性)
+Carbon Resources 胁迫耐受性分析 (只计算绝对适应性, 5个指标)
 分析基因过表达实验中哪些基因在胁迫条件下表现出明显的耐受性。
+
+5个指标 (AF = mut_stress / ctrl_stress):
+  AUC, 最大Red, 最大生长速率(μ), 延滕期, 最大Red时间
+无相对适应性 (碳源流程无非Stress基线数据)
 """
 
 import pandas as pd
@@ -15,16 +19,45 @@ from pathlib import Path
 import warnings
 warnings.filterwarnings('ignore')
 
+def safe_ratio(num, den, is_lag=False):
+    if num is None or den is None:
+        return 0.0
+    import numpy as np
+    import pandas as pd
+    if pd.isna(num) or pd.isna(den) or not np.isfinite(num) or not np.isfinite(den):
+        return 1.0
+    if is_lag:
+        # Smaller is better, so Control / Mutant
+        if num <= 0:
+            return 10.0 if den > 0 else 1.0
+        if den <= 0:
+            return 0.1
+        return float(den / num)
+    else:
+        if den <= 0:
+            return 1.0 if num <= 0 else 10.0
+        return float(num / den)
+
 plt.rcParams['font.family'] = ['DejaVu Sans', 'sans-serif']
 plt.rcParams['axes.unicode_minus'] = False
 
 class StressToleranceAnalyzer:
-    def __init__(self, data_dir, af_threshold_stress=1.05, comprehensive_af_threshold_stress=1.05):
+    def __init__(self, data_dir, af_threshold_stress=1.05, comprehensive_af_threshold_stress=1.05,
+                 weight_red=0.4, weight_mu=0.2, weight_lag=0.0, weight_auc=0.4, weight_time_to_max=0.0):
         """初始化分析器"""
         self.data_dir = Path(data_dir)
         self.results = {}
         self.af_threshold_stress = af_threshold_stress
         self.comprehensive_af_threshold_stress = comprehensive_af_threshold_stress
+        
+        total_w = weight_red + weight_mu + weight_lag + weight_auc + weight_time_to_max
+        if total_w <= 0:
+            total_w = 1.0
+        self.w_red = weight_red / total_w
+        self.w_mu = weight_mu / total_w
+        self.w_lag = weight_lag / total_w
+        self.w_auc = weight_auc / total_w
+        self.w_time_to_max = weight_time_to_max / total_w
         
     def load_data(self, time_max_h=None):
         """加载数据并根据 time_max_h 进行时间截断"""
@@ -83,7 +116,6 @@ class StressToleranceAnalyzer:
                 r = 0.01
                 t0 = time_clean[np.argmax(np.gradient(od_clean))]
             
-            final_od = od_clean[-1]
             max_growth_rate = r * K / 4
             
             lag_time = 0
@@ -98,14 +130,18 @@ class StressToleranceAnalyzer:
             else:
                 auc = np.trapz(od_clean, time_clean)
             
+            max_red = float(np.max(od_clean))
+            time_to_max_red = float(time_clean[np.argmax(od_clean)])
+            
             return {
-                'final_od': final_od,
                 'max_growth_rate': max_growth_rate,
                 'lag_time': lag_time,
                 'auc': auc,
                 'carrying_capacity': K,
                 'growth_rate_constant': r,
-                'inflection_point': t0
+                'inflection_point': t0,
+                'max_red': max_red,
+                'time_to_max_red': time_to_max_red
             }
         except Exception as e:
             print(f"计算生长参数时出错: {e}")
@@ -149,15 +185,22 @@ class StressToleranceAnalyzer:
                     continue
                 
                 # 计算绝对适应性 (Absolute Fitness: 突变胁迫 / 对照胁迫)
-                absolute_fitness_od = mut_stress_params['final_od'] / con_stress_params['final_od'] if con_stress_params['final_od'] > 0 else 0
-                absolute_fitness_auc = mut_stress_params['auc'] / con_stress_params['auc'] if con_stress_params['auc'] > 0 else 0
-                absolute_fitness_mu = mut_stress_params['max_growth_rate'] / con_stress_params['max_growth_rate'] if con_stress_params['max_growth_rate'] > 0 else 0
+                absolute_fitness_od = safe_ratio(mut_stress_params['max_red'], con_stress_params['max_red'])
+                absolute_fitness_auc = safe_ratio(mut_stress_params['auc'], con_stress_params['auc'])
+                absolute_fitness_mu = safe_ratio(mut_stress_params['max_growth_rate'], con_stress_params['max_growth_rate'])
+                absolute_fitness_rate = absolute_fitness_mu
+                absolute_fitness_lag = safe_ratio(mut_stress_params['lag_time'], con_stress_params['lag_time'], is_lag=True)
+                absolute_fitness_time_to_max = safe_ratio(mut_stress_params['time_to_max_red'], con_stress_params['time_to_max_red'], is_lag=True)
                 
-                # 计算滞后期比例
+                # 计算滞后期比例 (保留兼容)
                 absolute_lag_ratio = mut_stress_params['lag_time'] / con_stress_params['lag_time'] if con_stress_params['lag_time'] > 0 else 1
                 
-                # 综合绝对适应性评分 (权重: 最终OD 40%, AUC 40%, 生长速率 20%)
-                comprehensive_af = (absolute_fitness_od * 0.4 + absolute_fitness_auc * 0.4 + absolute_fitness_mu * 0.2)
+                # 综合绝对适应性评分 (使用自定义权重)
+                comprehensive_af = (absolute_fitness_od * self.w_red + 
+                                    absolute_fitness_auc * self.w_auc + 
+                                    absolute_fitness_mu * self.w_mu + 
+                                    absolute_fitness_lag * self.w_lag + 
+                                    absolute_fitness_time_to_max * self.w_time_to_max)
                 
                 # 胁迫耐受性评分 (考虑滞后期惩罚)
                 lag_penalty = 1 / max(absolute_lag_ratio, 0.1) if absolute_lag_ratio > 1 else 1
@@ -165,16 +208,25 @@ class StressToleranceAnalyzer:
                 
                 gene_results.append({
                     'gene': gene,
-                    'mut_stress_final_od': mut_stress_params['final_od'],
-                    'con_stress_final_od': con_stress_params['final_od'],
+                    'mut_stress_max_red': mut_stress_params['max_red'],
+                    'con_stress_max_red': con_stress_params['max_red'],
                     'mut_stress_auc': mut_stress_params['auc'],
                     'con_stress_auc': con_stress_params['auc'],
                     'mut_stress_growth_rate': mut_stress_params['max_growth_rate'],
                     'con_stress_growth_rate': con_stress_params['max_growth_rate'],
-                    'absolute_fitness_od': absolute_fitness_od,
+                    'mut_stress_lag_time': mut_stress_params['lag_time'],
+                    'con_stress_lag_time': con_stress_params['lag_time'],
+                    'mut_stress_time_to_max_red': mut_stress_params['time_to_max_red'],
+                    'con_stress_time_to_max_red': con_stress_params['time_to_max_red'],
+                    
+                    # 5种绝对适应性 (AF = mut_stress / ctrl_stress)
+                    'absolute_fitness_red': absolute_fitness_od,
                     'absolute_fitness_auc': absolute_fitness_auc,
                     'absolute_fitness_mu': absolute_fitness_mu,
+                    'absolute_fitness_lag': absolute_fitness_lag,
+                    'absolute_fitness_time_to_max': absolute_fitness_time_to_max,
                     'comprehensive_af': comprehensive_af,
+                    
                     'absolute_lag_ratio': absolute_lag_ratio,
                     'tolerance_score': tolerance_score,
                     'control_column': ctrl_col
@@ -199,7 +251,7 @@ class StressToleranceAnalyzer:
         print("生成汇总统计...")
         summary = {
             'total_genes': len(self.results_df),
-            'absolute_fitness_od_stats': self.results_df['absolute_fitness_od'].describe(),
+            'absolute_fitness_od_stats': self.results_df['absolute_fitness_red'].describe(),
             'absolute_fitness_auc_stats': self.results_df['absolute_fitness_auc'].describe(),
             'comprehensive_af_stats': self.results_df['comprehensive_af'].describe(),
             'tolerance_score_stats': self.results_df['tolerance_score'].describe()
@@ -212,14 +264,19 @@ class StressToleranceAnalyzer:
         
         # 所有的可能适应性指标列表
         metrics = [
-            'relative_fitness_od',
+            'relative_fitness_red',
             'relative_fitness_auc',
-            'relative_fitness_rate',
             'relative_fitness_mu',
+            'relative_fitness_rate',
+            'relative_fitness_lag',
+            'relative_fitness_time_to_max',
             'comprehensive_rf',
-            'absolute_fitness_od',
+            'absolute_fitness_red',
             'absolute_fitness_auc',
             'absolute_fitness_mu',
+            'absolute_fitness_rate',
+            'absolute_fitness_lag',
+            'absolute_fitness_time_to_max',
             'comprehensive_af'
         ]
         
@@ -266,7 +323,7 @@ class StressToleranceAnalyzer:
         fig4, ax4 = plt.subplots(1, 1, figsize=(8, 6))
         
         # 判断是用相对适应性还是绝对适应性画散点图
-        x_metric = 'relative_fitness_od' if 'relative_fitness_od' in self.results_df.columns else 'absolute_fitness_od'
+        x_metric = 'relative_fitness_red' if 'relative_fitness_red' in self.results_df.columns else 'absolute_fitness_red'
         y_metric = 'comprehensive_rf' if 'comprehensive_rf' in self.results_df.columns else 'comprehensive_af'
         
         if x_metric in self.results_df.columns and y_metric in self.results_df.columns:
@@ -300,10 +357,13 @@ class StressToleranceAnalyzer:
         tolerant_genes.to_csv(output_dir / "stress_tolerant_genes.csv", index=False)
         
         # 将各适应性指标的排序结果保存到同一个 Excel 文件的不同 Sheet 中
+        # 6个绝对适应性指标 (5个单指标 + 1个综合)
         fitness_metrics = [
-            'absolute_fitness_od',
+            'absolute_fitness_red',
             'absolute_fitness_auc',
             'absolute_fitness_mu',
+            'absolute_fitness_lag',
+            'absolute_fitness_time_to_max',
             'comprehensive_af'
         ]
         
@@ -358,19 +418,24 @@ class StressToleranceAnalyzer:
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='处理高通量生长曲线数据 (双重复绝对适应性)')
+    parser = argparse.ArgumentParser(description='处理高通量生长曲线数据 (Carbon Resources: 绝对适应性)')
     parser.add_argument('--input_dir', type=str, required=True,
                         help='输入数据目录(02.cleaned_data)')
     parser.add_argument('--output_dir', type=str, required=True,
                         help='输出数据目录(03.stress_tolerance_analysis)')
     parser.add_argument('--rf_threshold_stress', dest='af_threshold_stress', type=float, default=1.05,
-                        help='绝对适应性(OD)阈值,默认1.05')
+                        help='绝对适应性(OD)阈值,default1.05')
     parser.add_argument('--comprehensive_rf_threshold_stress', dest='comprehensive_af_threshold_stress', type=float, default=1.05,
                         help='综合绝对适应性阈值,默认1.05')
     # 额外保留无用的参数，保证bash脚本调用时的兼容性
     parser.add_argument('--rf_threshold_nonstress', type=float, default=0.95)
     parser.add_argument('--comprehensive_rf_threshold_nonstress', type=float, default=0.95)
     
+    parser.add_argument('--weight_red', type=float, default=0.4, help='Max OD weight')
+    parser.add_argument('--weight_mu', type=float, default=0.2, help='mu Max weight')
+    parser.add_argument('--weight_lag', type=float, default=0.0, help='Lag time weight')
+    parser.add_argument('--weight_auc', type=float, default=0.4, help='AUC weight')
+    parser.add_argument('--weight_time_to_max', type=float, default=0.0, help='Time to Max OD weight')
     parser.add_argument('--time_max', type=float, default=None,
                         help='最大计算时间（小时），默认使用全部数据')
     args = parser.parse_args()
@@ -378,7 +443,12 @@ def main():
     analyzer = StressToleranceAnalyzer(
         args.input_dir,
         args.af_threshold_stress,
-        args.comprehensive_af_threshold_stress
+        args.comprehensive_af_threshold_stress,
+        weight_red=args.weight_red,
+        weight_mu=args.weight_mu,
+        weight_lag=args.weight_lag,
+        weight_auc=args.weight_auc,
+        weight_time_to_max=args.weight_time_to_max
     )
     
     analyzer.load_data(time_max_h=args.time_max)
@@ -399,8 +469,7 @@ def main():
             print(f"{i:2d}. {gene_data['gene']}")
             print(f"    综合绝对适应性评分: {gene_data['tolerance_score']:.2f}")
             print(f"    综合绝对适应性 (comprehensive_af): {gene_data['comprehensive_af']:.3f}")
-            print(f"    绝对适应性(OD): {gene_data['absolute_fitness_od']:.3f}")
-            print(f"    胁迫条件最终OD: {gene_data['mut_stress_final_od']:.3f}")
+            print(f"    绝对适应性(OD): {gene_data['absolute_fitness_red']:.3f}")
             print()
     else:
         print("未找到符合条件的胁迫耐受性基因，建议调整筛选阈值")

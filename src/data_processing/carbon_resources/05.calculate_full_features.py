@@ -16,11 +16,11 @@ from typing import Optional
 warnings.filterwarnings('ignore')
 
 # ---- Constants ----
-OD_EPS = 1e-6
+RED_EPS = 1e-6
 MU_WINDOW = 11
 MU_R2_MIN = 0.9
 MU_BASELINE_N = 5
-MU_OD_THRESHOLD_ABS = 0.01
+MU_RED_THRESHOLD_ABS = 0.01
 MU_T_LAG_MIN = 2.5
 MU_CAP_PER_H = 2.0
 
@@ -103,7 +103,7 @@ def _time_to_level(y: np.ndarray, t: np.ndarray, level: float) -> float:
     return float(t[-1])
 
 def _preprocess_od_for_mu(y: np.ndarray) -> np.ndarray:
-    y = np.maximum(np.asarray(y, dtype=float), OD_EPS)
+    y = np.maximum(np.asarray(y, dtype=float), RED_EPS)
     try:
         if len(y) >= 5:
             w = min(5, len(y) if len(y) % 2 == 1 else len(y) - 1)
@@ -113,7 +113,7 @@ def _preprocess_od_for_mu(y: np.ndarray) -> np.ndarray:
             y = np.concatenate([[y[0]], m, [y[-1]]])
     except:
         pass
-    return np.maximum(y, OD_EPS)
+    return np.maximum(y, RED_EPS)
 
 def _specific_growth_rate_mu_t(t: np.ndarray, y: np.ndarray) -> tuple:
     w = MU_WINDOW
@@ -122,7 +122,7 @@ def _specific_growth_rate_mu_t(t: np.ndarray, y: np.ndarray) -> tuple:
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     y_smooth = _preprocess_od_for_mu(y)
-    log_od = np.log(np.maximum(y_smooth, OD_EPS))
+    log_od = np.log(np.maximum(y_smooth, RED_EPS))
     
     try:
         if len(log_od) >= 5:
@@ -211,8 +211,8 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
     duration_h = float(t_max - t_min) if t_max > t_min else nan
 
     # Basic stats
-    max_OD = float(np.nanmax(y))
-    min_OD = float(np.nanmin(y))
+    max_Red = float(np.nanmax(y))
+    min_Red = float(np.nanmin(y))
     Endpoint_biomass = float(y[-1])
     AUC = _safe_trapz(y, t)
 
@@ -221,7 +221,7 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
     dy = np.diff(y)
     with np.errstate(divide='ignore', invalid='ignore'):
         slopes = np.where(dt > 0, dy / dt, np.nan)
-    max_dODdt = float(np.nanmax(slopes)) if np.any(np.isfinite(slopes)) else nan
+    max_dReddt = float(np.nanmax(slopes)) if np.any(np.isfinite(slopes)) else nan
 
     # Mu (growth rate)
     t_c, mu_w, r2_w, od_min_w = _specific_growth_rate_mu_t(t, y)
@@ -231,7 +231,7 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
         od0 = float(np.nanmean(y[:baseline_n]))
         sd0 = float(np.nanstd(y[:baseline_n]))
         sd0 = sd0 if np.isfinite(sd0) and sd0 > 0 else 0.0
-        detect_thresh = max(od0 + 3 * sd0, MU_OD_THRESHOLD_ABS)
+        detect_thresh = max(od0 + 3 * sd0, MU_RED_THRESHOLD_ABS)
         good_mu = (t_c >= MU_T_LAG_MIN) & (od_min_w >= detect_thresh) & np.isfinite(mu_w)
         if not np.any(good_mu):
             good_mu = (t_c >= MU_T_LAG_MIN) & np.isfinite(mu_w)
@@ -241,22 +241,22 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
         good_mu = np.array([], dtype=bool)
         od0 = float(np.nanmean(y[: min(MU_BASELINE_N, len(y))]))
         sd0 = float(np.nanstd(y[: min(MU_BASELINE_N, len(y))]))
-        detect_thresh = max(od0 + 3 * (sd0 if np.isfinite(sd0) else 0.0), MU_OD_THRESHOLD_ABS)
+        detect_thresh = max(od0 + 3 * (sd0 if np.isfinite(sd0) else 0.0), MU_RED_THRESHOLD_ABS)
 
     max_mu = float(np.nanmax(mu_w[good_mu])) if len(mu_w) and np.any(good_mu) else nan
     mean_mu = float(np.nanmean(mu_w[good_mu])) if len(mu_w) and np.any(good_mu) else nan
     doubling_time_min = float(np.log(2) / max_mu * 60) if np.isfinite(max_mu) and max_mu > 0 else nan
     time_max_mu = float(t_c[good_mu][np.nanargmax(mu_w[good_mu])]) if len(mu_w) and np.any(good_mu) else nan
-    OD_max_mu = nan
+    Red_max_mu = nan
     if np.isfinite(time_max_mu) and np.nanmin(t) <= time_max_mu <= np.nanmax(t):
-        OD_max_mu = float(np.interp(time_max_mu, t, y))
+        Red_max_mu = float(np.interp(time_max_mu, t, y))
 
     exp_start, exp_end = _exp_phase_bounds_from_mu(t_c, mu_w, good_mu) if len(mu_w) and np.any(good_mu) else (nan, nan)
     t_exp_end = exp_end
     Exp_phase_length = float(exp_end - exp_start) if np.isfinite(exp_start) and np.isfinite(exp_end) and exp_end > exp_start else nan
 
-    time_max_OD = float(t[np.nanargmax(y)])
-    t_peak = time_max_OD
+    time_max_Red = float(t[np.nanargmax(y)])
+    t_peak = time_max_Red
     time_to_plateau, plateau_mask = _detect_plateau(t, y)
     plateau_vals = y[plateau_mask] if np.any(plateau_mask) else np.array([])
     plateau_mean = float(np.nanmean(plateau_vals)) if plateau_vals.size else nan
@@ -317,9 +317,9 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
             else:
                 t_inflection = float(t[np.nanargmax(dy2)])
 
-    decline_onset_time = max_decline_rate = half_life_after_peak = decline_fraction = late_OD_slope = persistence_time = nan
+    decline_onset_time = max_decline_rate = half_life_after_peak = decline_fraction = late_Red_slope = persistence_time = nan
     if np.isfinite(t_peak):
-        half_level = 0.5 * max_OD
+        half_level = 0.5 * max_Red
         if np.nanmin(y[t >= t_peak]) <= half_level:
             mask_after = t >= t_peak
             yy = y[mask_after]
@@ -341,9 +341,9 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
     if np.isfinite(exp_start) and np.isfinite(exp_end):
         y_start = float(np.interp(exp_start, t, y))
         y_end = float(np.interp(exp_end, t, y))
-        exp_OD_gain = float(y_end - y_start)
+        exp_Red_gain = float(y_end - y_start)
     else:
-        exp_OD_gain = nan
+        exp_Red_gain = nan
 
     if np.isfinite(duration_h) and len(t) >= 3:
         t_late0 = t_min + 0.85 * duration_h
@@ -353,23 +353,23 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
             yy = y[mask_late]
             A = np.vstack([tt, np.ones_like(tt)]).T
             coef, *_ = np.linalg.lstsq(A, yy, rcond=None)
-            late_OD_slope = float(coef[0])
+            late_Red_slope = float(coef[0])
     
-    decline_fraction = float((max_OD - Endpoint_biomass) / max_OD) if max_OD > 0 else nan
+    decline_fraction = float((max_Red - Endpoint_biomass) / max_Red) if max_Red > 0 else nan
 
     beta = 0.7
-    if max_OD > 0:
-        above = t[y >= beta * max_OD]
+    if max_Red > 0:
+        above = t[y >= beta * max_Red]
         if above.size:
             persistence_time = float(above[-1] - above[0])
 
     y_bc = np.maximum(y - od0, 0.0)
-    OD_time_skewness = _weighted_time_skewness(t, y_bc)
+    Red_time_skewness = _weighted_time_skewness(t, y_bc)
 
-    OD_entropy = _shannon_entropy(np.maximum(y, 0))
+    Red_entropy = _shannon_entropy(np.maximum(y, 0))
     inc_auc = (y[1:] + y[:-1]) / 2 * np.diff(t) if len(t) >= 2 else np.array([])
     AUC_entropy = _shannon_entropy(np.maximum(inc_auc, 0))
-    OD_centroid_time = float(np.nansum(t * y) / np.nansum(y)) if np.nansum(y) > 0 else nan
+    Red_centroid_time = float(np.nansum(t * y) / np.nansum(y)) if np.nansum(y) > 0 else nan
 
     n_phases = second_mu_max = diauxic_lag = nan
     if len(mu_w) and np.any(np.isfinite(mu_w)):
@@ -396,7 +396,7 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
         if np.isfinite(exp_start) and np.isfinite(exp_end) and exp_end > exp_start:
             mask_exp = (t >= exp_start) & (t <= exp_end)
             if mask_exp.sum() >= 3:
-                yy = np.maximum(y[mask_exp], OD_EPS)
+                yy = np.maximum(y[mask_exp], RED_EPS)
                 xx = t[mask_exp]
                 logy = np.log(yy)
                 A = np.vstack([xx, np.ones_like(xx)]).T
@@ -411,8 +411,8 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
     return {
         "max_mu": max_mu,
         "mean_mu": mean_mu,
-        "max_dODdt": max_dODdt,
-        "max_OD": max_OD,
+        "max_dReddt": max_dReddt,
+        "max_Red": max_Red,
         "Endpoint_biomass": Endpoint_biomass,
         "lag_phase": lag_phase,
         "t_detect": t_detect,
@@ -421,8 +421,8 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
         "t50": t50,
         "t90": t90,
         "time_max_mu": time_max_mu,
-        "OD_max_mu": OD_max_mu,
-        "time_max_OD": time_max_OD,
+        "Red_max_mu": Red_max_mu,
+        "time_max_Red": time_max_Red,
         "t_exp_start": exp_start,
         "t_exp_end": t_exp_end,
         "Exp_phase_length": Exp_phase_length,
@@ -449,21 +449,21 @@ def calc_curve_features(time: np.ndarray, od: np.ndarray) -> dict:
         "fit_RMSE": fit.get("fit_RMSE", nan),
         "AIC": fit.get("AIC", nan),
         "BIC": fit.get("BIC", nan),
-        "OD_centroid_time": OD_centroid_time,
-        "OD_time_skewness": OD_time_skewness,
+        "Red_centroid_time": Red_centroid_time,
+        "Red_time_skewness": Red_time_skewness,
         "persistence_time": persistence_time,
-        "plateau_mean_OD": plateau_mean,
+        "plateau_mean_Red": plateau_mean,
         "post_plateau_noise": post_plateau_noise,
         "stationary_duration": stationary_duration,
         "decline_fraction": decline_fraction,
-        "late_OD_slope": late_OD_slope,
-        "exp_OD_gain": exp_OD_gain,
+        "late_Red_slope": late_Red_slope,
+        "exp_Red_gain": exp_Red_gain,
         "exp_fit_R2": exp_R2,
         "initial_mu": initial_mu,
         "Lag_cost_index": float(lag_phase * max_mu) if np.isfinite(lag_phase) and np.isfinite(max_mu) else nan,
         "t_peak_from_start": float(t_peak - t_min) if np.isfinite(t_peak) else nan,
         "doubling_time_min": doubling_time_min,
-        "OD_entropy": OD_entropy,
+        "Red_entropy": Red_entropy,
         "AUC_entropy": AUC_entropy,
     }
 

@@ -88,7 +88,7 @@ def screen_top_strains(rf_matrix_file, output_dir, top_n=5):
     
     # 打印一些摘要
     print("\nTop 1 Strains for key features:")
-    key_feats = ['max_OD', 'max_mu', 'AUC', 'decline_fraction', 'lag_phase']
+    key_feats = ['max_Red', 'max_mu', 'AUC', 'decline_fraction', 'lag_phase']
     for feat in key_feats:
         if feat in df.columns:
             if df[feat].notna().any():

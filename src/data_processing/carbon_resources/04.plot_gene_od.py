@@ -114,30 +114,51 @@ def get_replicate_values(raw_df, gene, condition):
             return raw_df[sorted(cols)]
     return None
 
-def get_all_genes(result_dir, threshold_od=None, threshold_comprehensive=None):
-    """从 all_genes_analysis.csv 中获取耐受基因列表，并按阈值进行筛选(fitness cut)"""
+def get_all_genes(result_dir, kind='stress', threshold_red=None, threshold_comprehensive=None,
+                  threshold_red_nonstress=0.95, threshold_comprehensive_nonstress=0.95, top_n=None):
+    """从 all_genes_analysis.csv 中获取耐受/敏感基因列表，并按阈值进行筛选(fitness cut)"""
     analysis_dir = Path(result_dir)
     analysis_file = analysis_dir / 'all_genes_analysis.csv'
     
     if not analysis_file.exists():
-        file_path = analysis_dir / 'stress_tolerant_genes.csv'
+        file_path = analysis_dir / ('stress_tolerant_genes.csv' if kind == 'stress' else 'nonstress_tolerant_genes.csv')
         if file_path.exists():
             df = pd.read_csv(file_path)
             return df['gene'].tolist()
         return []
         
     df = pd.read_csv(analysis_file)
-    t_od = threshold_od if threshold_od is not None else 1.05
-    t_comp = threshold_comprehensive if threshold_comprehensive is not None else 1.05
     
-    filtered_df = df[
-        (df['comprehensive_af'] >= t_comp) &
-        (df['absolute_fitness_od'] >= t_od)
-    ]
-    filtered_df = filtered_df.sort_values('comprehensive_af', ascending=False)
+    # 优先使用 comprehensive_af；若不存在，回退到 comprehensive_rf
+    comp_col = 'comprehensive_af' if 'comprehensive_af' in df.columns else 'comprehensive_rf'
+    od_col   = 'absolute_fitness_red' if 'absolute_fitness_red' in df.columns else 'relative_fitness_red'
+    
+    if kind == 'stress':
+        t_comp = threshold_comprehensive if threshold_comprehensive is not None else 1.05
+        filtered_df = df[
+            df[comp_col] >= t_comp
+        ]
+        sort_col = comp_col
+        ascending = False
+    else:
+        t_comp = threshold_comprehensive_nonstress if threshold_comprehensive_nonstress is not None else 0.95
+        filtered_df = df[
+            df[comp_col] < t_comp
+        ]
+        sort_col = comp_col
+        ascending = True
+        
+    filtered_df = filtered_df.sort_values(sort_col, ascending=ascending)
     all_genes = filtered_df['gene'].tolist()
-    print(f"获取到过滤后的胁迫耐受基因数: {len(all_genes)}")
+    if not all_genes and top_n is not None:
+        fallback_df = df.sort_values(sort_col, ascending=ascending).head(top_n)
+        all_genes = fallback_df['gene'].tolist()
+        print(f"过滤后的胁迫{ '耐受' if kind == 'stress' else '不耐受(敏感)' }基因数为0，强制获取综合评分最高(耐受)或最低(敏感)的前 {len(all_genes)} 个基因")
+    else:
+        print(f"获取到过滤后的胁迫{ '耐受' if kind == 'stress' else '不耐受(敏感)' }基因数: {len(all_genes)}")
     return all_genes
+
+
 
 def plot_gene_growth_curves(data_dict, gene_list, output_dir, title='Genes Growth Curves', output_name='genes_growth_curves.pdf', chunk_size=20, n_cols_max=5, dpi=150, time_max=48, gene_map={}, raw_data_dict=None):
     """绘制指定基因在胁迫与对照条件下的生长曲线"""
@@ -413,7 +434,7 @@ def main():
                         help='原始数据目录，用于绘制误差棒')
     parser.add_argument('--top_n', type=int, default=10,
                         help='绘制的Top基因数量')
-    parser.add_argument('--threshold_od', type=float, default=None,
+    parser.add_argument('--threshold_red', type=float, default=None,
                         help='绝对适应性(OD)筛选阈值')
     parser.add_argument('--threshold_auc', type=float, default=None,
                         help='绝对适应性(AUC)筛选阈值')
@@ -421,7 +442,24 @@ def main():
                         help='绝对适应性(生长速率μ)筛选阈值')
     parser.add_argument('--threshold_comprehensive', type=float, default=None,
                         help='综合绝对适应性筛选阈值')
+    parser.add_argument('--threshold_red_nonstress', type=float, default=0.95,
+                        help='敏感菌株OD筛选低阈值')
+    parser.add_argument('--threshold_comprehensive_nonstress', type=float, default=0.95,
+                        help='敏感菌株综合指标筛选低阈值')
+    # 新增 tolerant / sensitive 参数支持
+    parser.add_argument('--threshold_comprehensive_tolerant', '--threshold_comprehensive_toletant', type=float, default=None,
+                        help='综合耐受评分阈值')
+    parser.add_argument('--threshold_comprehensive_sensitive', type=float, default=None,
+                        help='综合敏感评分阈值')
     args = parser.parse_args()
+
+    # 如果指定了统一 of tolerant / sensitive 阈值，则自动应用
+    if args.threshold_comprehensive_tolerant is not None:
+        if args.threshold_comprehensive is None:
+            args.threshold_comprehensive = args.threshold_comprehensive_tolerant
+    if args.threshold_comprehensive_sensitive is not None:
+        if args.threshold_comprehensive_nonstress is None:
+            args.threshold_comprehensive_nonstress = args.threshold_comprehensive_sensitive
 
     data_dir = Path(args.input_dir)
     result_dir = Path(args.analysis_dir)
@@ -462,11 +500,23 @@ def main():
     raw_data_dict = load_raw_time_series_data(raw_dir)
     
     stress_all = get_all_genes(
-        result_dir,
-        threshold_od=args.threshold_od,
-        threshold_comprehensive=args.threshold_comprehensive
+        result_dir, kind='stress',
+        threshold_red=args.threshold_red,
+        threshold_comprehensive=args.threshold_comprehensive,
+        threshold_red_nonstress=args.threshold_red_nonstress,
+        threshold_comprehensive_nonstress=args.threshold_comprehensive_nonstress,
+        top_n=args.top_n
     )
-    comp_af_dir = output_dir / 'comprehensive_AF'
+    nonstress_all = get_all_genes(
+        result_dir, kind='nonstress',
+        threshold_red=args.threshold_red,
+        threshold_comprehensive=args.threshold_comprehensive,
+        threshold_red_nonstress=args.threshold_red_nonstress,
+        threshold_comprehensive_nonstress=args.threshold_comprehensive_nonstress,
+        top_n=args.top_n
+    )
+    comprehensive_dir = output_dir / 'comprehensive'
+    comp_af_dir = comprehensive_dir / 'AF'
     comp_af_dir.mkdir(parents=True, exist_ok=True)
     all_genes_dir = output_dir / 'all_genes'
     all_genes_dir.mkdir(parents=True, exist_ok=True)
@@ -475,17 +525,17 @@ def main():
         print("\n3. 绘制stress all综合生长曲线图...")
         plot_gene_growth_curves(
             data_dict, stress_all, comp_af_dir,
-            title='ALL Stress-Tolerant Genes Growth Curves',
-            output_name='all_stress_tolerant_genes_growth_curves.pdf',
+            title=f'Tolerant Genes (AF, Threshold: {args.threshold_comprehensive}, Count: {len(stress_all)})',
+            output_name=f'tolerant_af_{args.threshold_comprehensive}_{len(stress_all)}_genes.pdf',
             time_max=args.time_max,
             gene_map=gene_map,
             raw_data_dict=raw_data_dict
         )
         print("\n3b. 绘制stress all合并生长曲线图 (单页 PDF)...")
         plot_gene_growth_curves(
-            data_dict, stress_all, output_dir,
-            title='ALL Stress-Tolerant Genes Growth Curves (Combined)',
-            output_name='all_stress_tolerant_genes_growth_curves_combined.pdf',
+            data_dict, stress_all, comp_af_dir,
+            title=f'Tolerant Genes (AF, Threshold: {args.threshold_comprehensive}, Count: {len(stress_all)}) (Combined)',
+            output_name=f'tolerant_af_{args.threshold_comprehensive}_{len(stress_all)}_genes_combined.pdf',
             chunk_size=len(stress_all),
             n_cols_max=15,
             time_max=args.time_max,
@@ -493,7 +543,31 @@ def main():
             raw_data_dict=raw_data_dict
         )
     else:
-        print("警告: 无法获取胁迫耐受基因列表，跳过胁迫耐受基因曲线绘制")
+        print("警告: 无法获取胁谱耐受基因列表，跳过胁迫耐受基因曲线绘制")
+
+    if nonstress_all:
+        print("\n4. 绘制nonstress all综合生长曲线图...")
+        plot_gene_growth_curves(
+            data_dict, nonstress_all, comp_af_dir,
+            title=f'Sensitive Genes (AF, Threshold: {args.threshold_comprehensive_nonstress}, Count: {len(nonstress_all)})',
+            output_name=f'sensitive_af_{args.threshold_comprehensive_nonstress}_{len(nonstress_all)}_genes.pdf',
+            time_max=args.time_max,
+            gene_map=gene_map,
+            raw_data_dict=raw_data_dict
+        )
+        print("\n4b. 绘制nonstress all合并生长曲线图 (单页 PDF)...")
+        plot_gene_growth_curves(
+            data_dict, nonstress_all, comp_af_dir,
+            title=f'Sensitive Genes (AF, Threshold: {args.threshold_comprehensive_nonstress}, Count: {len(nonstress_all)}) (Combined)',
+            output_name=f'sensitive_af_{args.threshold_comprehensive_nonstress}_{len(nonstress_all)}_genes_combined.pdf',
+            chunk_size=len(nonstress_all),
+            n_cols_max=15,
+            time_max=args.time_max,
+            gene_map=gene_map,
+            raw_data_dict=raw_data_dict
+        )
+    else:
+        print("警告: 无法获取敏感基因列表，跳过敏感基因曲线绘制")
     
     print("\n5. 绘制所有基因的综合生长曲线图...")
     all_genes = []
@@ -513,7 +587,7 @@ def main():
         )
         print("\n5b. 绘制所有基因合并生长曲线图 (单页 PDF)...")
         plot_gene_growth_curves(
-            data_dict, all_genes, output_dir,
+            data_dict, all_genes, all_genes_dir,
             title='ALL Genes Growth Curves (Combined)',
             output_name='all_genes_growth_curves_combined.pdf',
             chunk_size=len(all_genes),
@@ -529,23 +603,47 @@ def main():
         try:
             analysis_df = pd.read_csv(analysis_file)
             metrics = [
-                'absolute_fitness_od',
+                # 绝对适应性 (5个指标)
+                'absolute_fitness_red',
                 'absolute_fitness_auc',
                 'absolute_fitness_mu',
-                'comprehensive_af'
+                'absolute_fitness_lag',
+                'absolute_fitness_time_to_max'
             ]
             threshold_map = {
-                'absolute_fitness_od': args.threshold_od,
-                'absolute_fitness_auc': args.threshold_auc,
-                'absolute_fitness_mu': args.threshold_mu,
-                'comprehensive_af': args.threshold_comprehensive
+                'absolute_fitness_red':         getattr(args, 'threshold_red', None),
+                'absolute_fitness_auc':         getattr(args, 'threshold_auc', None),
+                'absolute_fitness_mu':          getattr(args, 'threshold_mu', None),
+                'absolute_fitness_lag':         None,
+                'absolute_fitness_time_to_max': None,
+                'comprehensive_af': (
+                    getattr(args, 'threshold_comprehensive_af', None)
+                    or getattr(args, 'threshold_comprehensive', None)
+                )
             }
             for metric in metrics:
                 if metric in analysis_df.columns:
                     threshold = threshold_map[metric]
-                    display_metric = metric.replace('mu', 'μ').replace('af', 'AF')
-                    metric_folder_name = metric.replace('mu', 'μ').replace('af', 'AF')
-                    metric_dir = output_dir / metric_folder_name
+                    prefix_extra = ''
+                    if metric == 'comprehensive_rf':
+                        metric_dir = output_dir / 'comprehensive' / 'RF'
+                        display_metric = 'Comprehensive RF'
+                        prefix_extra = 'rf_'
+                    elif metric == 'comprehensive_af':
+                        metric_dir = output_dir / 'comprehensive' / 'AF'
+                        display_metric = 'Comprehensive AF'
+                        prefix_extra = 'af_'
+                    elif metric.startswith('relative_fitness_'):
+                        sub_metric = metric[len('relative_fitness_'):]
+                        metric_dir = output_dir / 'relative_fitness' / sub_metric
+                        display_metric = f"Relative Fitness {sub_metric.replace('mu', 'μ').replace('_', ' ').title()}"
+                    elif metric.startswith('absolute_fitness_'):
+                        sub_metric = metric[len('absolute_fitness_'):]
+                        metric_dir = output_dir / 'absolute_fitness' / sub_metric
+                        display_metric = f"Absolute Fitness {sub_metric.replace('mu', 'μ').replace('_', ' ').title()}"
+                    else:
+                        metric_dir = output_dir / metric
+                        display_metric = metric
                     metric_dir.mkdir(parents=True, exist_ok=True)
                     
                     if threshold is not None:
@@ -562,7 +660,7 @@ def main():
                             data_dict, target_genes, gene_map, metric_dir, 
                             args.time_max, top_n=len(target_genes), raw_data_dict=raw_data_dict,
                             title=f'Genes by {display_metric} (Threshold >= {threshold}, Count: {len(target_genes)})',
-                            filename_prefix=f'threshold_{threshold}_'
+                            filename_prefix=f'{prefix_extra}threshold_{threshold}_'
                         )
                     else:
                         # 默认使用 Top N 逻辑
@@ -574,7 +672,7 @@ def main():
                             data_dict, top_genes, gene_map, metric_dir, 
                             args.time_max, top_n=args.top_n, raw_data_dict=raw_data_dict,
                             title=f'Top {args.top_n} Genes by {display_metric}',
-                            filename_prefix='top'
+                            filename_prefix=f'{prefix_extra}top'
                         )
         except Exception as e:
             print(f"  错误: 加载或绘制基因曲线失败: {e}")

@@ -27,13 +27,33 @@ from pathlib import Path
 import warnings
 warnings.filterwarnings('ignore')
 
+def safe_ratio(num, den, is_lag=False):
+    if num is None or den is None:
+        return 0.0
+    import numpy as np
+    import pandas as pd
+    if pd.isna(num) or pd.isna(den) or not np.isfinite(num) or not np.isfinite(den):
+        return 1.0
+    if is_lag:
+        # Smaller is better, so Control / Mutant
+        if num <= 0:
+            return 10.0 if den > 0 else 1.0
+        if den <= 0:
+            return 0.1
+        return float(den / num)
+    else:
+        if den <= 0:
+            return 1.0 if num <= 0 else 10.0
+        return float(num / den)
+
 # 设置matplotlib参数，避免中文显示问题
 plt.rcParams['font.family'] = ['DejaVu Sans', 'sans-serif']
 plt.rcParams['axes.unicode_minus'] = False
 
 class StressToleranceAnalyzer:
     def __init__(self, data_dir, rf_threshold_stress=1.05, comprehensive_rf_threshold_stress=1.05, 
-                 rf_threshold_nonstress=0.95, comprehensive_rf_threshold_nonstress=0.95):
+                 rf_threshold_nonstress=0.95, comprehensive_rf_threshold_nonstress=0.95,
+                 weight_red=0.4, weight_mu=0.2, weight_lag=0.0, weight_auc=0.4, weight_time_to_max=0.0):
         """初始化分析器"""
         self.data_dir = Path(data_dir)
         self.results = {}
@@ -41,6 +61,15 @@ class StressToleranceAnalyzer:
         self.comprehensive_rf_threshold_stress = comprehensive_rf_threshold_stress
         self.rf_threshold_nonstress = rf_threshold_nonstress
         self.comprehensive_rf_threshold_nonstress = comprehensive_rf_threshold_nonstress    
+        
+        total_w = weight_red + weight_mu + weight_lag + weight_auc + weight_time_to_max
+        if total_w <= 0:
+            total_w = 1.0
+        self.w_red = weight_red / total_w
+        self.w_mu = weight_mu / total_w
+        self.w_lag = weight_lag / total_w
+        self.w_auc = weight_auc / total_w
+        self.w_time_to_max = weight_time_to_max / total_w
         
     def load_data(self, time_max_h=None):
         """加载数据并根据 time_max_h 进行时间截断"""
@@ -113,7 +142,6 @@ class StressToleranceAnalyzer:
                 t0 = time_clean[np.argmax(np.gradient(od_clean))]
             
             # 计算各项指标
-            final_od = od_clean[-1]
             max_growth_rate = r * K / 4  # Logistic模型的最大生长速率
             
             # 滞后期：OD达到初始值2倍的时间
@@ -130,14 +158,19 @@ class StressToleranceAnalyzer:
             else:
                 auc = np.trapz(od_clean, time_clean)
             
+            # New metrics
+            max_red = float(np.max(od_clean))
+            time_to_max_red = float(time_clean[np.argmax(od_clean)])
+            
             return {
-                'final_od': final_od,
                 'max_growth_rate': max_growth_rate,
                 'lag_time': lag_time,
                 'auc': auc,
                 'carrying_capacity': K,
                 'growth_rate_constant': r,
-                'inflection_point': t0
+                'inflection_point': t0,
+                'max_red': max_red,
+                'time_to_max_red': time_to_max_red
             }
             
         except Exception as e:
@@ -194,37 +227,54 @@ class StressToleranceAnalyzer:
                                                    con_stress_params, con_nonstress_params]):
                     continue
                 
-                # 计算相对适应性 (Relative Fitness)
-                # RF = (OD_mut_stress / OD_mut_nonstress) / (OD_con_stress / OD_con_nonstress)
-                mut_ratio = mut_stress_params['final_od'] / mut_nonstress_params['final_od'] if mut_nonstress_params['final_od'] > 0 else 0
-                con_ratio = con_stress_params['final_od'] / con_nonstress_params['final_od'] if con_nonstress_params['final_od'] > 0 else 0
-                relative_fitness = mut_ratio / con_ratio if con_ratio > 0 else 0
+                # 5种指标相对/绝对适应性计算
+                # 绝对
+                absolute_fitness_od = safe_ratio(mut_stress_params['max_red'], con_stress_params['max_red'])
+                absolute_fitness_auc = safe_ratio(mut_stress_params['auc'], con_stress_params['auc'])
+                absolute_fitness_mu = safe_ratio(mut_stress_params['max_growth_rate'], con_stress_params['max_growth_rate'])
+                absolute_fitness_rate = absolute_fitness_mu
+                absolute_fitness_lag = safe_ratio(mut_stress_params['lag_time'], con_stress_params['lag_time'], is_lag=True)
+                absolute_fitness_time_to_max = safe_ratio(mut_stress_params['time_to_max_red'], con_stress_params['time_to_max_red'], is_lag=True)
                 
-                # 计算基于AUC的相对适应性
-                mut_auc_ratio = mut_stress_params['auc'] / mut_nonstress_params['auc'] if mut_nonstress_params['auc'] > 0 else 0
-                con_auc_ratio = con_stress_params['auc'] / con_nonstress_params['auc'] if con_nonstress_params['auc'] > 0 else 0
-                relative_fitness_auc = mut_auc_ratio / con_auc_ratio if con_auc_ratio > 0 else 0
+                # 相对
+                mut_ratio_od = safe_ratio(mut_stress_params['max_red'], mut_nonstress_params['max_red'])
+                con_ratio_od = safe_ratio(con_stress_params['max_red'], con_nonstress_params['max_red'])
+                relative_fitness_od = safe_ratio(mut_ratio_od, con_ratio_od)
                 
-                # 计算生长速率的相对适应性
-                mut_rate_ratio = mut_stress_params['max_growth_rate'] / mut_nonstress_params['max_growth_rate'] if mut_nonstress_params['max_growth_rate'] > 0 else 0
-                con_rate_ratio = con_stress_params['max_growth_rate'] / con_nonstress_params['max_growth_rate'] if con_nonstress_params['max_growth_rate'] > 0 else 0
-                relative_fitness_mu = mut_rate_ratio / con_rate_ratio if con_rate_ratio > 0 else 0
+                mut_ratio_auc = safe_ratio(mut_stress_params['auc'], mut_nonstress_params['auc'])
+                con_ratio_auc = safe_ratio(con_stress_params['auc'], con_nonstress_params['auc'])
+                relative_fitness_auc = safe_ratio(mut_ratio_auc, con_ratio_auc)
                 
-                # 计算绝对适应性 (Absolute Fitness: 突变胁迫 / 对照胁迫)
-                absolute_fitness_od = mut_stress_params['final_od'] / con_stress_params['final_od'] if con_stress_params['final_od'] > 0 else 0
-                absolute_fitness_auc = mut_stress_params['auc'] / con_stress_params['auc'] if con_stress_params['auc'] > 0 else 0
-                absolute_fitness_mu = mut_stress_params['max_growth_rate'] / con_stress_params['max_growth_rate'] if con_stress_params['max_growth_rate'] > 0 else 0
+                mut_ratio_mu = safe_ratio(mut_stress_params['max_growth_rate'], mut_nonstress_params['max_growth_rate'])
+                con_ratio_mu = safe_ratio(con_stress_params['max_growth_rate'], con_nonstress_params['max_growth_rate'])
+                relative_fitness_mu = safe_ratio(mut_ratio_mu, con_ratio_mu)
+                relative_fitness_rate = relative_fitness_mu
                 
-                # 计算滞后期比例
+                mut_ratio_lag = safe_ratio(mut_stress_params['lag_time'], mut_nonstress_params['lag_time'])
+                con_ratio_lag = safe_ratio(con_stress_params['lag_time'], con_nonstress_params['lag_time'])
+                relative_fitness_lag = safe_ratio(con_ratio_lag, mut_ratio_lag)
+                
+                mut_ratio_time_to_max = safe_ratio(mut_stress_params['time_to_max_red'], mut_nonstress_params['time_to_max_red'])
+                con_ratio_time_to_max = safe_ratio(con_stress_params['time_to_max_red'], con_nonstress_params['time_to_max_red'])
+                relative_fitness_time_to_max = safe_ratio(con_ratio_time_to_max, mut_ratio_time_to_max)
+                
+                # 滞后期比例
                 mut_lag_ratio = mut_stress_params['lag_time'] / mut_nonstress_params['lag_time'] if mut_nonstress_params['lag_time'] > 0 else 1
                 con_lag_ratio = con_stress_params['lag_time'] / con_nonstress_params['lag_time'] if con_nonstress_params['lag_time'] > 0 else 1
                 relative_lag_ratio = mut_lag_ratio / con_lag_ratio if con_lag_ratio > 0 else 1
                 
-                # 综合相对适应性评分 (权重: 最终OD 40%, AUC 40%, 生长速率 20%)
-                comprehensive_rf = (relative_fitness * 0.4 + relative_fitness_auc * 0.4 + relative_fitness_mu * 0.2)
-                
-                # 综合绝对适应性评分 (权重: 最终OD 40%, AUC 40%, 生长速率 20%)
-                comprehensive_af = (absolute_fitness_od * 0.4 + absolute_fitness_auc * 0.4 + absolute_fitness_mu * 0.2)
+                # 综合适应性评分 (使用自定义权重)
+                comprehensive_rf = (relative_fitness_od * self.w_red + 
+                                    relative_fitness_auc * self.w_auc + 
+                                    relative_fitness_mu * self.w_mu + 
+                                    relative_fitness_lag * self.w_lag + 
+                                    relative_fitness_time_to_max * self.w_time_to_max)
+                                    
+                comprehensive_af = (absolute_fitness_od * self.w_red + 
+                                    absolute_fitness_auc * self.w_auc + 
+                                    absolute_fitness_mu * self.w_mu + 
+                                    absolute_fitness_lag * self.w_lag + 
+                                    absolute_fitness_time_to_max * self.w_time_to_max)
                 
                 # 胁迫耐受性评分 (考虑滞后期惩罚)
                 lag_penalty = 1 / max(relative_lag_ratio, 0.1) if relative_lag_ratio > 1 else 1
@@ -232,10 +282,10 @@ class StressToleranceAnalyzer:
                 
                 gene_results.append({
                     'gene': gene,
-                    'mut_stress_final_od': mut_stress_params['final_od'],
-                    'mut_nonstress_final_od': mut_nonstress_params['final_od'],
-                    'con_stress_final_od': con_stress_params['final_od'],
-                    'con_nonstress_final_od': con_nonstress_params['final_od'],
+                    'mut_stress_max_red': mut_stress_params['max_red'],
+                    'mut_nonstress_max_red': mut_nonstress_params['max_red'],
+                    'con_stress_max_red': con_stress_params['max_red'],
+                    'con_nonstress_max_red': con_nonstress_params['max_red'],
                     'mut_stress_auc': mut_stress_params['auc'],
                     'mut_nonstress_auc': mut_nonstress_params['auc'],
                     'con_stress_auc': con_stress_params['auc'],
@@ -244,12 +294,27 @@ class StressToleranceAnalyzer:
                     'mut_nonstress_growth_rate': mut_nonstress_params['max_growth_rate'],
                     'con_stress_growth_rate': con_stress_params['max_growth_rate'],
                     'con_nonstress_growth_rate': con_nonstress_params['max_growth_rate'],
-                    'relative_fitness_od': relative_fitness,
+                    'mut_stress_lag_time': mut_stress_params['lag_time'],
+                    'mut_nonstress_lag_time': mut_nonstress_params['lag_time'],
+                    'con_stress_lag_time': con_stress_params['lag_time'],
+                    'con_nonstress_lag_time': con_nonstress_params['lag_time'],
+                    'mut_stress_time_to_max_red': mut_stress_params['time_to_max_red'],
+                    'mut_nonstress_time_to_max_red': mut_nonstress_params['time_to_max_red'],
+                    'con_stress_time_to_max_red': con_stress_params['time_to_max_red'],
+                    'con_nonstress_time_to_max_red': con_nonstress_params['time_to_max_red'],
+                    
+                    'relative_fitness_red': relative_fitness_od,
                     'relative_fitness_auc': relative_fitness_auc,
                     'relative_fitness_mu': relative_fitness_mu,
-                    'absolute_fitness_od': absolute_fitness_od,
+                    'relative_fitness_rate': relative_fitness_rate,
+                    'relative_fitness_lag': relative_fitness_lag,
+                    'relative_fitness_time_to_max': relative_fitness_time_to_max,
+                    'absolute_fitness_red': absolute_fitness_od,
                     'absolute_fitness_auc': absolute_fitness_auc,
                     'absolute_fitness_mu': absolute_fitness_mu,
+                    'absolute_fitness_rate': absolute_fitness_rate,
+                    'absolute_fitness_lag': absolute_fitness_lag,
+                    'absolute_fitness_time_to_max': absolute_fitness_time_to_max,
                     'comprehensive_rf': comprehensive_rf,
                     'comprehensive_af': comprehensive_af,
                     'relative_lag_ratio': relative_lag_ratio,
@@ -284,7 +349,7 @@ class StressToleranceAnalyzer:
         
         summary = {
             'total_genes': len(self.results_df),
-            'relative_fitness_od_stats': self.results_df['relative_fitness_od'].describe(),
+            'relative_fitness_red_stats': self.results_df['relative_fitness_red'].describe(),
             'relative_fitness_auc_stats': self.results_df['relative_fitness_auc'].describe(),
             'comprehensive_rf_stats': self.results_df['comprehensive_rf'].describe(),
             'tolerance_score_stats': self.results_df['tolerance_score'].describe()
@@ -298,14 +363,19 @@ class StressToleranceAnalyzer:
         
         # 所有的可能适应性指标列表
         metrics = [
-            'relative_fitness_od',
+            'relative_fitness_red',
             'relative_fitness_auc',
-            'relative_fitness_rate',
             'relative_fitness_mu',
+            'relative_fitness_rate',
+            'relative_fitness_lag',
+            'relative_fitness_time_to_max',
             'comprehensive_rf',
-            'absolute_fitness_od',
+            'absolute_fitness_red',
             'absolute_fitness_auc',
             'absolute_fitness_mu',
+            'absolute_fitness_rate',
+            'absolute_fitness_lag',
+            'absolute_fitness_time_to_max',
             'comprehensive_af'
         ]
         
@@ -352,7 +422,7 @@ class StressToleranceAnalyzer:
         fig4, ax4 = plt.subplots(1, 1, figsize=(8, 6))
         
         # 判断是用相对适应性还是绝对适应性画散点图
-        x_metric = 'relative_fitness_od' if 'relative_fitness_od' in self.results_df.columns else 'absolute_fitness_od'
+        x_metric = 'relative_fitness_red' if 'relative_fitness_red' in self.results_df.columns else 'absolute_fitness_red'
         y_metric = 'comprehensive_rf' if 'comprehensive_rf' in self.results_df.columns else 'comprehensive_af'
         
         if x_metric in self.results_df.columns and y_metric in self.results_df.columns:
@@ -391,13 +461,19 @@ class StressToleranceAnalyzer:
         
         # 将各适应性指标的排序结果保存到同一个 Excel 文件的不同 Sheet 中
         fitness_metrics = [
-            'relative_fitness_od',
+            'relative_fitness_red',
             'relative_fitness_auc',
             'relative_fitness_mu',
+            'relative_fitness_rate',
+            'relative_fitness_lag',
+            'relative_fitness_time_to_max',
             'comprehensive_rf',
-            'absolute_fitness_od',
+            'absolute_fitness_red',
             'absolute_fitness_auc',
             'absolute_fitness_mu',
+            'absolute_fitness_rate',
+            'absolute_fitness_lag',
+            'absolute_fitness_time_to_max',
             'comprehensive_af'
         ]
         
@@ -432,7 +508,7 @@ class StressToleranceAnalyzer:
             f.write(f"胁迫不耐受基因数: {len(non_tolerant_genes)} ({len(non_tolerant_genes)/summary['total_genes']*100:.2f}%)\n\n")
             
             f.write("相对适应性 (最终OD) 统计:\n")
-            f.write(str(summary['relative_fitness_od_stats']) + "\n\n")
+            f.write(str(summary['relative_fitness_red_stats']) + "\n\n")
             
             f.write("相对适应性 (AUC) 统计:\n")
             f.write(str(summary['relative_fitness_auc_stats']) + "\n\n")
@@ -468,6 +544,11 @@ def main():
                         help='非胁迫最终OD相对适应性阈值,默认0.95')
     parser.add_argument('--comprehensive_rf_threshold_nonstress', type=float, default=0.95,
                         help='非胁迫综合相对适应性阈值,默认0.95')
+    parser.add_argument('--weight_red', type=float, default=0.4, help='Max OD weight')
+    parser.add_argument('--weight_mu', type=float, default=0.2, help='mu Max weight')
+    parser.add_argument('--weight_lag', type=float, default=0.0, help='Lag time weight')
+    parser.add_argument('--weight_auc', type=float, default=0.4, help='AUC weight')
+    parser.add_argument('--weight_time_to_max', type=float, default=0.0, help='Time to Max OD weight')
     parser.add_argument('--time_max', type=float, default=None,
                         help='最大计算时间（小时），默认使用全部数据')
     args = parser.parse_args()
@@ -479,6 +560,11 @@ def main():
         args.comprehensive_rf_threshold_stress,
         args.rf_threshold_nonstress,
         args.comprehensive_rf_threshold_nonstress,
+        weight_red=args.weight_red,
+        weight_mu=args.weight_mu,
+        weight_lag=args.weight_lag,
+        weight_auc=args.weight_auc,
+        weight_time_to_max=args.weight_time_to_max
     )
     
     # 执行分析
@@ -503,9 +589,7 @@ def main():
             print(f"{i:2d}. {gene_data['gene']}")
             print(f"    综合评分: {gene_data['tolerance_score']:.2f}")
             print(f"    综合相对适应性: {gene_data['comprehensive_rf']:.3f}")
-            print(f"    相对适应性(OD): {gene_data['relative_fitness_od']:.3f}")
-            print(f"    胁迫条件最终OD: {gene_data['mut_stress_final_od']:.3f}")
-            print(f"    非胁迫条件最终OD: {gene_data['mut_nonstress_final_od']:.3f}")
+            print(f"    相对适应性(Red): {gene_data['relative_fitness_red']:.3f}")
             print()
     else:
         print("未找到符合条件的胁迫耐受性基因，建议调整筛选阈值")

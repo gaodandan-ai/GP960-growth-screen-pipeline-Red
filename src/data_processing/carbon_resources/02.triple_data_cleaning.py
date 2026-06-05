@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-数据清理脚本 (双重复)
-清理AmGlu胁迫耐受性分析中的异常数据
+数据清理脚本 (三重复)
+清理Carbon Resources胁迫耐受性分析中的异常数据 (对应 01.triple_pp_rawdata.py 输出)
 
 清理规则：
 1. 删除plate-gene-mapping.xlsx中available=0基因
-2. 对于所有文件: 先计算两个生物学重复的平均OD,作为该基因的OD值
+2. 对于所有文件: 先计算三个生物学重复的平均OD,作为该基因的OD值
 3. 删除平均OD或最大OD小于某一个阈值的基因，如OD<1
 4. 对于GOE文件: 删除异常基因所在列
 5. 对于Control文件: 只计算平均值，不删除基因列
@@ -102,8 +102,8 @@ class DataCleaner:
                 print(f"文件不存在: {file_path}")
     
     def calculate_replicate_averages(self):
-        """计算所有文件中两个生物学重复的平均値，并输出突变组的重复间 CV"""
-        print("计算两个生物学重复的平均値...")
+        """计算所有文件中生物学重复的平均值，并输出突变组的重复间 CV"""
+        print("计算生物学重复的平均值...")
         self.replicate_cv = {}
         
         for file_key in self.od_data.keys():
@@ -112,7 +112,7 @@ class DataCleaner:
             columns = df.columns.tolist()
             
             if file_key in ['mutant_stress']:
-                # Mutant文件：标准格式 xxxx-1, xxxx-2
+                # Mutant文件：标准格式 xxxx-1, xxxx-2, xxxx-3...
                 gene_groups = {}
                 for col in columns:
                     if '-' in col:
@@ -123,6 +123,10 @@ class DataCleaner:
                 
                 print(f"  发现 {len(gene_groups)} 个基因")
                 
+                # 动态计算期望的重复数
+                expected_reps = max(len(cols) for cols in gene_groups.values()) if gene_groups else 2
+                print(f"  检测到突变组期望重复数: {expected_reps}")
+                
                 averaged_data = pd.DataFrame(index=df.index)
                 cv_rows = {}  # gene -> mean_CV
                 
@@ -131,8 +135,8 @@ class DataCleaner:
                     avg_values = rep_df.mean(axis=1)
                     averaged_data[gene_name] = avg_values
                     
-                    if len(replicate_cols) < 2:
-                        print(f"  警告: 基因 {gene_name} 的重复数不是2个: {replicate_cols}")
+                    if len(replicate_cols) < expected_reps:
+                        print(f"  警告: 基因 {gene_name} 的重复数不足 {expected_reps} 个: {replicate_cols}")
                     
                     # 计算 CV = std/mean
                     std_ts = rep_df.std(axis=1)
@@ -144,16 +148,28 @@ class DataCleaner:
                 self.replicate_cv[file_key] = pd.Series(cv_rows, name='mean_CV')
             
             elif file_key in ['ctrl_stress']:
-                # Control文件： ctrol1-genes;..., ctrol2-genes;...
-                replicate_groups = {'ctrol1-': [], 'ctrol2-': []}
-                
+                # Control文件: 自动检测所有以 'ctrol' 开头并以 '-' 结尾的重复组前缀，如 ctrol1-, ctrol2-, ctrol3- 等
+                import re
+                prefixes = set()
                 for col in columns:
-                    for prefix in replicate_groups.keys():
+                    match = re.match(r'^(ctrol\d+-)', col)
+                    if match:
+                        prefixes.add(match.group(1))
+                prefixes = sorted(list(prefixes))
+                
+                if not prefixes:
+                    prefixes = ['ctrol1-', 'ctrol2-']
+                
+                replicate_groups = {pfx: [] for pfx in prefixes}
+                for col in columns:
+                    for prefix in prefixes:
                         if col.startswith(prefix):
                             replicate_groups[prefix].append(col)
                             break
                 
-                print(f"  发现重复组: ctrol1-({len(replicate_groups['ctrol1-'])}), ctrol2-({len(replicate_groups['ctrol2-'])})")
+                group_sizes_str = ", ".join([f"{pfx}({len(replicate_groups[pfx])})" for pfx in prefixes])
+                print(f"  自动检测到对照组重复前缀: {prefixes}")
+                print(f"  发现对照组重复组: {group_sizes_str}")
                 
                 averaged_data = pd.DataFrame(index=df.index)
                 max_cols = max(len(cols) for cols in replicate_groups.values())
@@ -161,14 +177,14 @@ class DataCleaner:
                 for i in range(max_cols):
                     replicate_cols = [
                         replicate_groups[pfx][i]
-                        for pfx in ['ctrol1-', 'ctrol2-']
+                        for pfx in prefixes
                         if i < len(replicate_groups[pfx])
                     ]
-                    if len(replicate_cols) < 2:
-                        print(f"  警告: 位置 {i} 只有 {len(replicate_cols)} 个重复，跳过")
+                    if len(replicate_cols) < len(prefixes):
+                        print(f"  警告: 位置 {i} 只有 {len(replicate_cols)} 个重复，小于期望 of {len(prefixes)} 个重复，跳过")
                         continue
                     avg_values = df[replicate_cols].mean(axis=1)
-                    col_name = replicate_groups['ctrol1-'][i].replace('ctrol1-', '')
+                    col_name = replicate_groups[prefixes[0]][i].replace(prefixes[0], '')
                     averaged_data[col_name] = avg_values
                 
                 self.od_data[file_key] = averaged_data
@@ -262,12 +278,12 @@ class DataCleaner:
         report_file = self.output_dir / "data_cleaning_report.txt"
         
         with open(report_file, 'w', encoding='utf-8') as f:
-            f.write("数据清理报告 (双重复)\n")
+            f.write("数据清理报告\n")
             f.write("=" * 50 + "\n\n")
             
             f.write("清理规则:\n")
             f.write("1. 删除plate-gene-mapping.xlsx中available=0的基因\n")
-            f.write("2. 对所有文件计算两个生物学重复的平均值\n")
+            f.write("2. 对所有文件计算生物学重复的平均值\n")
             f.write("3. 删除突变组中在胁迫条件下平均OD或最大OD小于阈值的基因\n")
             f.write("4. GOE文件删除异常基因列，Control文件保留所有基因\n\n")
             
@@ -318,7 +334,7 @@ class DataCleaner:
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='处理高通量生长曲线数据 (双重复)')
+    parser = argparse.ArgumentParser(description='处理高通量生长曲线数据 (三重复 Carbon Resources)')
     parser.add_argument('--input_dir', type=str, required=True,
                         help='输入数据目录(01.ppraw_data)')
     parser.add_argument('--output_dir', type=str, required=True,

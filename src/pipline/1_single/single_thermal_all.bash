@@ -6,7 +6,7 @@ BASE_DIR=$(dirname $(dirname $(dirname "$PIPELINE_DIR")))
 # Set directories relative to the repository root
 RAW_DIR="${BASE_DIR}/data/raw/single_replicate/thermal_overpress_all"
 MAPPING_FILE="${RAW_DIR}/plate_gene_mapping.xlsx"
-RESULT_BASE="${BASE_DIR}/data/results/single_replicate/thermal_overpress_all"
+RESULT_BASE="${BASE_DIR}/data/results/1_single/thermal_overpress_all"
 SCRIPT_DIR="${BASE_DIR}/src/data_processing/single_replicate_thermal_all"
 
 # Ensure result directory exists
@@ -36,9 +36,10 @@ python ${SCRIPT_DIR}/03.calculate_fitness.py \
     --output_dir ${RESULT_BASE}/03.stress_tolerance_analysis \
     --time_max ${MAX_TIME}
 
-# step4: plot_gene_od.py
+## step4: plot_gene_od.py
+## 绘制基因生长曲线，comprehensive下按RF和AF分类保存
 ## 可以用 --threshold_rf_od/rf_auc/rf_rate 等指定各指标阈值，大于等于阈值的基因才会被绘图
-## RF（相对适应性）用 --threshold_rf_od/rf_auc/rf_rate/comprehensive_rf
+## RF（相对适应性）用 --threshold_rf_od/rf_auc/rf_rate/comprehensive_tolerant
 ## comprehensive评分计算权重为: 最终OD 40%, AUC 40%, 生长速率(rate) 20%
 ## 若不指定阈值，则使用 --top_n 画排名前 N 的基因
 python ${SCRIPT_DIR}/04.plot_gene_od.py \
@@ -46,10 +47,10 @@ python ${SCRIPT_DIR}/04.plot_gene_od.py \
     --output_dir ${RESULT_BASE}/04.gene_growth_curves \
     --analysis_dir ${RESULT_BASE}/03.stress_tolerance_analysis \
     --time_max ${MAX_TIME} \
-    --threshold_rf_od 1.05 \
-    --threshold_rf_auc 1.05 \
     --threshold_rf_rate 1.05 \
-    --threshold_comprehensive_rf 1.05 \
+    --threshold_comprehensive_tolerant 1.05 \
+    --threshold_comprehensive_sensitive 0.95 \
+    --top_n 20 \
     --mapping_file ${MAPPING_FILE}
 
 # step5: calculate_full_features.py

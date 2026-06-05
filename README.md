@@ -65,13 +65,20 @@ Using `scipy.optimize` and `numpy`, the pipeline extracts 50+ features:
 ## Repository Structure
 
 ```text
-GP960-growth-screen-pipeline/
+GP960-growth-screen-pipeline-Red/
 |-- src/
 |   |-- data_processing/
-|   |   |-- single_replicate/    # Standard single-replicate workflow
-|   |   |-- double_replicate/    # Double-replicate workflow (stress condition only)
-|   |   `-- triple_replicate/    # Standard triple-replicate workflow
-|   `-- pipline/                 # Bash batch scripts for various experiments
+|   |   |-- single_replicate/             # Standard single-replicate workflow
+|   |   |-- single_replicate_thermal_all/ # Thermal stress single-replicate workflow
+|   |   |-- double_replicate/             # Double-replicate workflow (stress condition only)
+|   |   |-- triple_replicate/             # Standard triple-replicate workflow
+|   |   `-- carbon_resources/             # Carbon resources workflow
+|   `-- pipline/                          # Bash batch scripts for various experiments
+|       |-- 1_single/                     # Single-replicate pipelines
+|       |-- 2_double/                     # Double-replicate pipelines
+|       |-- 3_triple/                     # Triplicate pipelines
+|       |-- 4_carbon_resources/           # Carbon resources pipelines
+|       `-- 5_compare_OE_KO/              # Compare OE and KO pipelines
 |-- config/                      # Experimental mapping and configurations
 `-- data/                        # Local data (git-ignored)
     |-- raw/                     # Raw GP960 Excel files
@@ -81,7 +88,7 @@ GP960-growth-screen-pipeline/
 ## Installation
 
 ```bash
-git clone https://github.com/gaodandan-ai/GP960-growth-screen-pipeline.git
+git clone https://github.com/gaodandan-ai/GP960-growth-screen-pipeline-Red.git
 cd GP960-growth-screen-pipeline-Red
 conda env create -f environmental.yml
 conda activate gp960_analysis
@@ -95,7 +102,7 @@ To simplify operations, preconfigured Bash scripts (located in `src/pipline/`) a
 
 ```bash
 # Run the complete single-replicate thermal stress workflow
-bash src/pipline/single/single_thermal_all.bash
+bash src/pipline/1_single/single_thermal_all.bash
 ```
 
 ### 2. Double-Replicate Example (Stress Condition Only)
@@ -104,7 +111,7 @@ Double-replicate designs typically contain only stress conditions (no non-stress
 
 ```bash
 # Run the double-replicate glucose over-expression workflow
-bash src/pipline/double/double_Glu_OE_48H.bash
+bash src/pipline/2_double/double_Glu_OE_48H.bash
 ```
 
 ### 3. Triple-Replicate Example
@@ -113,7 +120,7 @@ Triple-replicate designs calculate Relative Fitness (RF):
 
 ```bash
 # Run the triple-replicate ammonium sulfate knockout workflow
-bash src/pipline/triple/triple_AS_KO_24H.bash
+bash src/pipline/3_triple/triple_AS_KO_24H.bash
 ```
 
 ---
@@ -133,13 +140,13 @@ Before running any one-click Bash pipeline, please organize your raw files in th
 
 ## How to Configure and Modify Bash Pipeline Parameters
 
-Each Bash script (e.g. `src/pipline/triple/triple_AS_KO_24H.bash`) defines core configuration variables and screening thresholds at the top of the file. You can open the `.bash` file and customize the following parameters:
+Each Bash script (e.g. `src/pipline/3_triple/triple_AS_KO_24H.bash`) defines core configuration variables and screening thresholds at the top of the file. You can open the `.bash` file and customize the following parameters:
 
 ### 1. Base Paths & Files
 
 - `RAW_DIR`: Folder path of your raw OD data (e.g. `${BASE_DIR}/data/raw/triple_replicate/AS-KO-24H`).
 - `MAPPING_FILE`: Path of your gene mapping file (e.g. `${BASE_DIR}/data/raw/triple_replicate/AS-KO-24H/TFoverpress_plate_gene_mapping.xlsx`).
-- `RESULT_DIR`: Folder where results will be output (e.g. `${BASE_DIR}/data/results/triple_replicate/AS_KO_24H`).
+- `RESULT_DIR`: Folder where results will be output (e.g. `${BASE_DIR}/data/results/3_triple/AS_KO_24H`).
 
 ### 2. Time Cutoff limit
 
@@ -147,12 +154,10 @@ Each Bash script (e.g. `src/pipline/triple/triple_AS_KO_24H.bash`) defines core 
 
 ### 3. Fitness Screening Thresholds (Configured in Step 4)
 
-In the `## step4: plot_gene_od.py` call, you can adjust the thresholds used to determine which genes are classified as stress-tolerant (and thus plotted):
+In the `## step4: plot_gene_od.py` call, you can adjust the thresholds used to determine which genes are classified as stress-tolerant/sensitive:
 
-- `--threshold_rf_od`: Relative endpoint OD fitness threshold (default `1.05`, meaning at least 5% growth enhancement over control).
-- `--threshold_rf_auc`: Relative AUC fitness threshold (default `1.05`).
-- `--threshold_rf_mu`: Relative specific growth rate fitness threshold (default `1.05`).
-- `--threshold_comprehensive_rf`: Relative comprehensive score threshold (default `1.05`).
+- `--threshold_comprehensive_tolerant` or `--threshold_comprehensive_toletant`: Comprehensive tolerant score threshold (default `1.05`, meaning at least 5% growth enhancement over control).
+- `--threshold_comprehensive_sensitive`: Comprehensive sensitive score threshold (default `0.95`).
 - *Note: To plot curves for all genes, lower these thresholds or omit the arguments.*
 
 ---
@@ -167,10 +172,10 @@ data/results/<design>/<condition>/
 |-- 02.cleaned_data/                 # 2. Data Cleaning: Wells filtered and replicates averaged
 |-- 03.stress_tolerance_analysis/    # 3. Fitness: Relative/Absolute fitness matrices and ranking sheets
 |-- 04.gene_growth_curves/           # 4. Growth Curves:
-|   |-- all_genes_growth_curves_combined.pdf               # All curves combined on a single page (root folder)
-|   |-- all_stress_tolerant_genes_growth_curves_combined.pdf # Tolerant curves combined on a single page (root folder)
 |   |-- all_genes/                                         # Comparative curves (multipage PDFs)
-|   `-- comprehensive_rf/                                  # Screened tolerant curves (multipage PDFs)
+|   `-- comprehensive/                                     # Screened tolerant/sensitive curves (multipage PDFs)
+|       |-- RF/                                            # Relative fitness (RF) results (containing tolerant_rf_*.pdf and sensitive_rf_*.pdf)
+|       `-- AF/                                            # Absolute fitness (AF) results (if applicable)
 |-- 05.full_features/                # 5. Features: Master feature matrix of 50+ parameters (all_features_raw_50plus.csv)
 |-- 06.plot_feature_selection/       # 6. Collinearity heatmap and list of independent features
 |-- 07.select_features_RF/           # 7. Feature Matrix: Unified fitness matrices for selected features

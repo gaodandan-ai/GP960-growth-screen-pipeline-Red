@@ -3,10 +3,10 @@
 SCRIPT_PATH=$(readlink -f "$0")
 PIPELINE_DIR=$(dirname "$SCRIPT_PATH")
 BASE_DIR=$(dirname $(dirname $(dirname "$PIPELINE_DIR")))
-PROC_DIR="${BASE_DIR}/src/data_processing/double_replicate"
-RESULT_DIR="${BASE_DIR}/data/results/double_replicate/High_glucose_OE_24H"
-RAW_DIR="${BASE_DIR}/data/raw/double_replicate/High_glucose_OE"
-MAPPING_FILE="${RAW_DIR}/TFoverpress_plate_gene_mapping.xlsx"
+PROC_DIR="${BASE_DIR}/src/data_processing/triple_replicate"
+RESULT_DIR="${BASE_DIR}/data/results/3_triple/High_glucose_KO_24H"
+RAW_DIR="${BASE_DIR}/data/raw/triple_replicate/High_glucose_KO"
+MAPPING_FILE="${RAW_DIR}/knockout_plate_gene_mapping.xlsx"
 
 # 设置最大时间限制（小时）
 MAX_TIME=24
@@ -16,8 +16,8 @@ python ${PROC_DIR}/01.pp_rawdata.py \
     --rawdata_dir "${RAW_DIR}" \
     --plate_file "${MAPPING_FILE}" \
     --result_dir "${RESULT_DIR}/01.ppraw_data" \
-    --c1_label stress \
-    --c2_label nonstress
+    --c1_label nonstress \
+    --c2_label stress
 
 ## step2: data_cleaning.py
 python ${PROC_DIR}/02.data_cleaning.py \
@@ -27,25 +27,36 @@ python ${PROC_DIR}/02.data_cleaning.py \
     --threshold 0
 
 ## step3: calculate_fitness.py
+## 权重配置用于计算综合适应性评分 (comprehensive fitness score)
+## --weight_red          最终OD的权重 (最终生物量)
+## --weight_auc          生长曲线下面积 (AUC) 的权重 (累积生长量)
+## --weight_mu           最大生长速率 (mu) 的权重 (生长速度)
+## --weight_lag          延滞期 (lag phase) 的权重
+## --weight_time_to_max  达到最大OD所需时间的权重
 python ${PROC_DIR}/03.calculate_fitness.py \
     --input_dir "${RESULT_DIR}/02.cleaned_data" \
     --output_dir "${RESULT_DIR}/03.stress_tolerance_analysis" \
-    --time_max ${MAX_TIME}
+    --time_max ${MAX_TIME} \
+    --weight_red 0.4 \
+    --weight_mu 0.2 \
+    --weight_lag 0.0 \
+    --weight_auc 0.4 \
+    --weight_time_to_max 0.0
 
 ## step4: plot_gene_od.py
+## 绘制基因生长曲线，comprehensive下按RF和AF分类保存
+## --threshold_comprehensive_tolerant 1.05  综合耐受评分阈值 (Mutant/Control 的 胁迫/非胁迫 比值)
+## --threshold_comprehensive_sensitive 0.95 综合敏感评分阈值
+## --top_n 20                          如果过滤结果为空，则强制绘制综合评分最高的前 20 个基因
+## --mapping_file                      指定基因与微孔板的映射表文件
 python ${PROC_DIR}/04.plot_gene_od.py \
     --input_dir "${RESULT_DIR}/02.cleaned_data" \
     --output_dir "${RESULT_DIR}/04.gene_growth_curves" \
     --analysis_dir "${RESULT_DIR}/03.stress_tolerance_analysis" \
     --time_max ${MAX_TIME} \
-    --threshold_rf_od 1.05 \
-    --threshold_rf_auc 1.05 \
-    --threshold_rf_mu 1.05 \
-    --threshold_comprehensive_rf 1.05 \
-    --threshold_od 1.05 \
-    --threshold_auc 1.05 \
-    --threshold_mu 1.05 \
-    --threshold_comprehensive_af 1.05 \
+    --threshold_comprehensive_tolerant 1.05 \
+    --threshold_comprehensive_sensitive 0.95 \
+    --top_n 20 \
     --mapping_file "${MAPPING_FILE}"
 
 ## step5: calculate_full_features.py

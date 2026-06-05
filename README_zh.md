@@ -41,7 +41,7 @@ $$
 RF = \frac{OD_{mutant, stress} / OD_{mutant, nonstress}}{OD_{control, stress} / OD_{control, nonstress}}
 $$
 
-- **绝对适应性 (Absolute Fitness, AF)**：用于仅在单胁迫条件下进行（无非胁迫对照）的双重复设计。它直接将突变体的胁迫生长与对照组进行比较：
+- **绝对适应性 (Absolute Fitness, AF)**：它直接将突变体的胁迫生长与对照组进行比较：
 
 $$
 AF = \frac{OD_{mutant, stress}}{OD_{control, stress}}
@@ -65,13 +65,20 @@ $$
 ## 仓库结构
 
 ```text
-GP960-growth-screen-pipeline/
+GP960-growth-screen-pipeline-Red/
 |-- src/
 |   |-- data_processing/
-|   |   |-- single_replicate/    # 标准单重复工作流
-|   |   |-- double_replicate/    # 双重复工作流（仅胁迫条件）
-|   |   `-- triple_replicate/    # 标准三重复工作流
-|   `-- pipline/                 # 用于各种实验的 Bash 批处理脚本
+|   |   |-- single_replicate/             # 标准单重复工作流
+|   |   |-- single_replicate_thermal_all/ # 热胁迫单重复工作流
+|   |   |-- double_replicate/             # 双重复工作流（仅胁迫条件）
+|   |   |-- triple_replicate/             # 标准三重复工作流
+|   |   `-- carbon_resources/             # 碳源流程工作流
+|   `-- pipline/                          # 用于各种实验的 Bash 批处理脚本
+|       |-- 1_single/                     # 单重复实验流水线
+|       |-- 2_double/                     # 双重复实验流水线
+|       |-- 3_triple/                     # 三重复实验流水线
+|       |-- 4_carbon_resources/           # 碳源流程流水线
+|       `-- 5_compare_OE_KO/              # 比较实验流水线
 |-- config/                      # 实验设计映射和配置
 `-- data/                        # 本地数据（Git 已忽略）
     |-- raw/                     # 原始 GP960 Excel 文件
@@ -81,8 +88,8 @@ GP960-growth-screen-pipeline/
 ## 安装
 
 ```bash
-git clone https://github.com/gaodandan-ai/GP960-growth-screen-pipeline.git
-cd GP960-growth-screen-pipeline
+git clone https://github.com/gaodandan-ai/GP960-growth-screen-pipeline-Red.git
+cd GP960-growth-screen-pipeline-Red
 conda env create -f environmental.yml
 conda activate gp960_analysis
 ```
@@ -95,8 +102,8 @@ conda activate gp960_analysis
 
 ```bash
 # 赋予执行权限并运行
-chmod +x src/pipline/single/single_thermal_all.bash
-./src/pipline/single/single_thermal_all.bash
+chmod +x src/pipline/1_single/single_thermal_all.bash
+./src/pipline/1_single/single_thermal_all.bash
 ```
 
 ### 2. 运行双重复工作流 (Double-Replicate, 应力单条件)
@@ -104,7 +111,7 @@ chmod +x src/pipline/single/single_thermal_all.bash
 常用于仅在应力环境下进行双重复筛选，计算绝对适应性 (AF)：
 
 ```bash
-bash src/pipline/double/double_Glu_OE_48H.bash
+bash src/pipline/2_double/double_Glu_OE_48H.bash
 ```
 
 ### 3. 运行三重复工作流 (Triple-Replicate)
@@ -112,7 +119,7 @@ bash src/pipline/double/double_Glu_OE_48H.bash
 常用于有对照组与应力组的三重复筛选，计算相对适应性 (RF)：
 
 ```bash
-bash src/pipline/triple/triple_AS_KO_24H.bash
+bash src/pipline/3_triple/triple_AS_KO_24H.bash
 ```
 
 ---
@@ -132,26 +139,24 @@ bash src/pipline/triple/triple_AS_KO_24H.bash
 
 ## 如何配置与修改 Bash 流水线参数
 
-每个 Bash 脚本（如 `src/pipline/triple/triple_AS_KO_24H.bash`）都在文件头部定义了全部的核心配置变量和筛选阈值。在运行脚本前，您可以直接打开对应的 `.bash` 文件，根据具体实验自定义修改以下变量：
+每个 Bash 脚本（如 `src/pipline/3_triple/triple_AS_KO_24H.bash`）都在文件头部定义了全部的核心配置变量和筛选阈值。在运行脚本前，您可以直接打开对应的 `.bash` 文件，根据具体实验自定义修改以下变量：
 
 ### 1. 基础路径与文件定义
 
 - `RAW_DIR`: 您的原始 OD 数据文件夹路径（例如 `${BASE_DIR}/data/raw/triple_replicate/AS-KO-24H`）。
 - `MAPPING_FILE`: 您的基因映射文件路径（例如 `${BASE_DIR}/data/raw/triple_replicate/AS-KO-24H/TFoverpress_plate_gene_mapping.xlsx`）。
-- `RESULT_DIR`: 本次分析的输出结果目录（例如 `${BASE_DIR}/data/results/triple_replicate/AS_KO_24H`）。
+- `RESULT_DIR`: 本次分析的输出结果目录（例如 `${BASE_DIR}/data/results/3_triple/AS_KO_24H`）。
 
 ### 2. 生长曲线分析参数
 
 - `MAX_TIME`: 生长分析的最大时间窗口限制（单位：**小时**，例如 `24` 或 `48`）。流水线会自动截断多余的时间点，避免后期蒸发或过饱和对计算造成干扰。
 
-### 3. 筛选耐受基因的阈值（在脚本中的 step4 中配置）
+### 3. 筛选耐受/敏感基因的阈值（在脚本中的 step4 中配置）
 
-在调用 `04.plot_gene_od.py` 的那一步中，您可以通过修改以下阈值来微调判定哪些基因属于耐受基因并为其生成对比曲线：
+在调用 `04.plot_gene_od.py` 的那一步中，您可以通过修改以下阈值来微调判定哪些基因属于耐受/敏感基因并为其生成对比曲线：
 
-- `--threshold_rf_od`: 相对终点 OD 适应性阈值（默认 `1.05`，即相比对照组生长提升 5% 以上）。
-- `--threshold_rf_auc`: 相对 AUC 适应性阈值（默认 `1.05`）。
-- `--threshold_rf_mu`: 相对生长速率适应性阈值（默认 `1.05`）。
-- `--threshold_comprehensive_rf`: 相对综合评分阈值（默认 `1.05`）。
+- `--threshold_comprehensive_tolerant` 或 `--threshold_comprehensive_toletant`: 综合耐受性评分筛选阈值（默认 `1.05`，即相比对照组生长提升 5% 以上）。
+- `--threshold_comprehensive_sensitive`: 综合敏感性评分筛选阈值（默认 `0.95`）。
 - *注：若您想绘制所有基因，可将相应阈值设为低值或删除对应参数。*
 
 ---
@@ -166,10 +171,10 @@ data/results/<design>/<condition>/
 |-- 02.cleaned_data/                 # 2. 数据清理：经过异常过滤、空值填充及重复平均后的数据
 |-- 03.stress_tolerance_analysis/    # 3. 适应性分析：RF/AF 计算结果，包含综合排名表及指标分布直方图
 |-- 04.gene_growth_curves/           # 4. 生长曲线可视化：
-|   |-- all_genes_growth_curves_combined.pdf               # 所有基因单页合并汇总图（直接保存在根目录）
-|   |-- all_stress_tolerant_genes_growth_curves_combined.pdf # 耐受基因单页合并汇总图（直接保存在根目录）
 |   |-- all_genes/                                         # 所有基因多页对比曲线 PDF 目录
-|   `-- comprehensive_rf/                                  # 仅耐受基因多页对比曲线 PDF 目录
+|   `-- comprehensive/                                     # 综合得分筛选下的基因生长曲线 PDF 目录
+|       |-- RF/                                            # 相对适应性 (RF) 筛选结果（包含 tolerant_rf_*.pdf 和 sensitive_rf_*.pdf）
+|       `-- AF/                                            # 绝对适应性 (AF) 筛选结果（如果有，同上）
 |-- 05.full_features/                # 5. 特征提取：拟合提取的 50+ 个基本与生长模型深度特征矩阵 (all_features_raw_50plus.csv)
 |-- 06.plot_feature_selection/       # 6. 特征共线性 Pearson 相关热图及筛选出的独立代表性特征列表
 |-- 07.select_features_RF/           # 7. 特征矩阵：基于 Step 6 特征的相对/绝对适应度整合矩阵
